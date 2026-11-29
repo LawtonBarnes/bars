@@ -18,6 +18,7 @@ import configparser
 import fcntl
 import math
 import mmap
+import json
 import os
 import selectors
 import signal
@@ -137,9 +138,21 @@ def find_keyboard_devices():
     # and all of them need to be read for every button to work. Device node
     # numbers aren't stable across reboots, so this filters by capability
     # rather than hardcoding paths.
+    # SPLITTER screen N (2026-11-28): STRINGS_INPUT names the one relay
+    # keyboard that screen's STRINGS types into. Read only that one, and
+    # grab it so the app on the other screen never sees those keys.
+    only = os.environ.get("STRINGS_INPUT")
     devices = []
     for path in evdev.list_devices():
         dev = evdev.InputDevice(path)
+        if only:
+            if dev.name == only:
+                try:
+                    dev.grab()
+                except OSError:
+                    pass
+                devices.append(dev)
+            continue
         if dev.capabilities().get(ecodes.EV_KEY):
             devices.append(dev)
     if not devices:
@@ -162,10 +175,20 @@ class FrameBuffer:
     """
 
     def __init__(self, dev="/dev/fb0"):
-        sys_dir = Path("/sys/class/graphics") / Path(dev).name
-        self.width, self.height = (int(x) for x in (sys_dir / "virtual_size").read_text().split(","))
-        self.bpp = int((sys_dir / "bits_per_pixel").read_text())
-        self.stride = int((sys_dir / "stride").read_text())
+        # SPLITTER (2026-11-28): on a Pi 5's second HDMI port the app draws
+        # into SPLITTER's shared-memory screen instead of fb0; the JSON
+        # SPLITTER_SCREEN points at gives its path and geometry.
+        split = os.environ.get("SPLITTER_SCREEN")
+        if split:
+            meta = json.loads(Path(split).read_text())
+            dev = meta["path"]
+            self.width, self.height = meta["width"], meta["height"]
+            self.bpp, self.stride = meta["bpp"], meta["stride"]
+        else:
+            sys_dir = Path("/sys/class/graphics") / Path(dev).name
+            self.width, self.height = (int(x) for x in (sys_dir / "virtual_size").read_text().split(","))
+            self.bpp = int((sys_dir / "bits_per_pixel").read_text())
+            self.stride = int((sys_dir / "stride").read_text())
         self.bypp = self.bpp // 8
         self.row_bytes = self.width * self.bypp
         size = self.stride * self.height
