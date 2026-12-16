@@ -38,11 +38,12 @@ def text(x,y,s,c):
                     for dy in range(S):
                         for dx in range(S): px[x+k*S+dx,y+r*S+dy]=c
         x+=6*S
-COLS,CW,X0=16,40,40
-Y0,BAR,SEC=48,76,104
+# Content sits inside NTSC safe title (central 80%: x 72-648, y 48-432)
+COLS,CW,X0=16,36,72
+YL,Y0,BAR,SEC,LG=48,70,66,92,5
 LV=[i*17 for i in range(COLS)]  # 0x00..0xFF, full range
 for i in range(COLS):
-    text(X0+i*CW+(CW-5*S)//2,24,"%X"%i,(255,0,0))
+    text(X0+i*CW+(CW-5*S)//2,YL,"%X"%i,(255,0,0))
 rows=[("RED",(1,0,0)),("GREEN",(0,1,0)),("BLUE",(0,0,1)),("WHITE",(1,1,1))]
 for n,(name,m) in enumerate(rows):
     y=Y0+n*SEC
@@ -50,5 +51,5 @@ for n,(name,m) in enumerate(rows):
         c=tuple(v*k for k in m)
         for yy in range(y,y+BAR):
             for xx in range(X0+i*CW,X0+(i+1)*CW): px[xx,yy]=c
-    text(X0,y+BAR+6,name,tuple(255*k for k in m))
+    text(X0,y+BAR+LG,name,tuple(255*k for k in m))
 img.save(sys.argv[1])
