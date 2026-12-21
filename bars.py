@@ -371,6 +371,7 @@ class BarsApp:
         self.selector = selectors.DefaultSelector()
         for dev in self.kbd_devices:
             self.selector.register(dev, selectors.EVENT_READ)
+        self._known_paths = set(evdev.list_devices())
 
         self.pattern_paths = hd_paths if self.hd else load_pattern_paths()
         # Always start on whichever pattern sorts first by the patterns
@@ -647,14 +648,55 @@ class BarsApp:
             synthetic = ecodes.KEY_DOWN if zone > 0 else ecodes.KEY_UP
         return self.handle_keycode(synthetic)
 
+    def _drop_device(self, device):
+        try:
+            self.selector.unregister(device)
+        except (KeyError, ValueError):
+            pass
+        if device in self.kbd_devices:
+            self.kbd_devices.remove(device)
+        try:
+            device.close()
+        except OSError:
+            pass
+
+    def _refresh_devices(self):
+        """Hotplug: input devices that appeared since the last check (a
+        keyboard switched back on, a BT reconnect, a remote dongle plugged
+        in) join the selector without restarting the app, so the current
+        pattern is kept."""
+        paths = set(evdev.list_devices())
+        new = paths - self._known_paths
+        self._known_paths = paths
+        if not new:
+            return
+        open_paths = {d.path for d in self.kbd_devices}
+        for dev in find_keyboard_devices():
+            if dev.path in new and dev.path not in open_paths:
+                self.kbd_devices.append(dev)
+                self.selector.register(dev, selectors.EVENT_READ)
+            else:
+                dev.close()
+
     def run(self):
         try:
             self.render()
             running = True
             while running and not self._quit_requested:
-                for key, _ in self.selector.select(timeout=1):
+                ready = self.selector.select(timeout=1) if self.kbd_devices else (time.sleep(1) or [])
+                if not ready:
+                    self._refresh_devices()
+                for key, _ in ready:
                     device = key.fileobj
-                    for event in device.read():
+                    try:
+                        events = list(device.read())
+                    except OSError:
+                        # Keyboard switched off / BT link dropped: forget it
+                        # and keep running. _refresh_devices() picks it back
+                        # up when it reappears.
+                        self._drop_device(device)
+                        continue
+                    for event in events:
                         if event.type == ecodes.EV_KEY and event.value == 1:  # 1 == key down (skip up/repeat)
                             result = self.handle_keycode(event.code)
                         elif event.type == ecodes.EV_REL:
